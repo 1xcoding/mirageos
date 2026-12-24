@@ -1,0 +1,8 @@
+NAME="Mirage OS"
+PRETTY_NAME="Mirage OS"
+ID=mirage
+ID_LIKE=arch
+BUILD_ID=rolling
+VERSION_ID="2026.12.20"
+VERSION="2026.12.20 (Rolling)"
+ANSI_COLOR="1;36"

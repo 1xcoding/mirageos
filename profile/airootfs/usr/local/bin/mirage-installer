@@ -1,0 +1,676 @@
+#!/usr/bin/env bash
+# Mirage OS — установщик системы из Live-окружения.
+# Запускается с рабочего стола (sudo /usr/local/bin/mirage-installer) в konsole.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+readonly TITLE="Mirage OS"
+readonly BRAND_DIR="/usr/local/share/mirage-os"
+readonly PKG_FILE="${BRAND_DIR}/packages.target"
+readonly LOG="/var/log/mirage-install.log"
+readonly MNT="/mnt"
+readonly PACMAN_CONF="/tmp/mirage-pacman.conf"
+readonly RUNNER="/tmp/mirage-step.sh"
+
+MNT_BOOT="${MNT}/boot"
+UEFI=0
+BOOTLOADER=""
+DISK=""
+LIVE_DISK=""
+BOOT_PART=""
+ROOT_PART=""
+BIOS_PART=""
+BOOT_PARTNUM=""
+ROOT_PARTNUM=""
+BIOS_PARTNUM=""
+BOOT_PARTUUID=""
+ROOT_PARTUUID=""
+ROOT_UUID=""
+KERNEL_OPTS=""
+NVIDIA_MODESET=0
+EFI_NVRAM_WARN=0
+TZ=""
+USER_NAME=""
+ROOT_PASSWORD=""
+USER_PASSWORD=""
+PASSWORD_RESULT=""
+HW_PKGS=()
+HW_NOTES=()
+PKGS=()
+
+log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
+
+dialog_msg() {
+    dialog --title "$TITLE" --msgbox "$1" "${2:-12}" "${3:-76}" || true
+}
+
+dialog_err() {
+    dialog --title "$TITLE — ошибка" --msgbox "$1" 15 78 || true
+}
+
+die() {
+    log "FATAL: $*"
+    dialog_err "$*"
+    exit 1
+}
+
+on_error() {
+    local rc=$? line=$1
+    log "ERROR at line $line (rc=$rc)"
+    dialog_err "Установка прервана из-за ошибки (строка ${line}, код ${rc}).\n\nПодробности в журнале: ${LOG}\n\nМожно перезагрузиться и попробовать снова."
+    exit "$rc"
+}
+
+run_box() {
+    local text=$1 cmd=$2
+    local rcfile="/tmp/mirage-step.rc"
+    rm -f "$rcfile" "$RUNNER"
+    cat > "$RUNNER" <<EOF
+#!/usr/bin/env bash
+set -o pipefail
+${cmd} 2>&1 | tee -a "${LOG}"
+echo "\${PIPESTATUS[0]}" > "${rcfile}"
+EOF
+    chmod 755 "$RUNNER"
+    dialog --title "$TITLE" --prgbox "$text" "$RUNNER" 24 88 || true
+    local rc="1"
+    if [[ -f "$rcfile" ]]; then
+        rc=$(<"$rcfile")
+    fi
+    rm -f "$rcfile" "$RUNNER"
+    return "${rc:-1}"
+}
+
+network_ok() {
+    ping -c1 -W3 -q archlinux.org >/dev/null 2>&1 ||
+        curl -fsS --max-time 8 -o /dev/null https://archlinux.org/ 2>/dev/null ||
+        curl -fsS --max-time 8 -o /dev/null https://archlinux.org/mirrorlist/all/https/ 2>/dev/null
+}
+
+ensure_network() {
+    while ! network_ok; do
+        if ! dialog --title "$TITLE — сеть" --yesno \
+            "Нет подключения к интернету.\n\nПодключитесь к сети (значок сети в трее KDE или команда nmtui), затем нажмите «Повторить»." \
+            12 76 --yes-label "Повторить" --no-label "Выход"; then
+            log "Aborted: no network"
+            exit 0
+        fi
+    done
+}
+
+sync_time() {
+    log "Synchronizing clock"
+    timedatectl set-ntp true >>"$LOG" 2>&1 || true
+    systemctl start systemd-timesyncd >>"$LOG" 2>&1 || true
+    local i
+    for i in {1..15}; do
+        if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" == "yes" ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    log "WARN: time not synchronized, continuing"
+}
+
+select_mirrors() {
+    log "Selecting Arch Linux mirrors with reflector"
+    local cmd="reflector --latest 25 --protocol https --sort rate --save /etc/pacman.d/mirrorlist --verbose"
+    if ! run_box "Поиск самых быстрых зеркал Arch Linux (reflector)..." "$cmd"; then
+        log "reflector failed; falling back to archlinux.org mirrorlist"
+        if ! curl -fsSL --max-time 30 https://archlinux.org/mirrorlist/all/https/ 2>>"$LOG" |
+            sed -E 's/^#(Server = https:)/\1/' > /etc/pacman.d/mirrorlist; then
+            die "Не удалось получить список зеркал Arch Linux."
+        fi
+    fi
+    grep -q '^Server = https://' /etc/pacman.d/mirrorlist ||
+        die "Список зеркал пуст. Проверьте подключение к сети."
+    log "Selected mirrors: $(grep -c '^Server' /etc/pacman.d/mirrorlist)"
+}
+
+write_live_pacman_conf() {
+    cat > "$PACMAN_CONF" <<'EOF'
+[options]
+HoldPkg = pacman glibc
+Architecture = auto
+CheckSpace
+ParallelDownloads = 5
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+EOF
+}
+
+ensure_keyring() {
+    if [[ ! -f /etc/pacman.d/gnupg/trustdb.gpg ]]; then
+        log "Initializing pacman keyring in live environment"
+        pacman-key --init >>"$LOG" 2>&1
+        pacman-key --populate archlinux >>"$LOG" 2>&1
+    fi
+}
+
+detect_live_disk() {
+    LIVE_DISK=""
+    local src pk
+    for src in /run/archiso/bootmnt /run/archiso/cowspace /run/archiso/cosmnt; do
+        [[ -e "$src" ]] || continue
+        src=$(findmnt -rn -o SOURCE "$src" 2>/dev/null | head -n1 || true)
+        [[ -n "$src" && -b "$src" ]] || continue
+        pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1 || true)
+        if [[ -n "$pk" ]]; then
+            LIVE_DISK="/dev/$pk"
+            log "Live medium is on $LIVE_DISK (excluded from target disks)"
+            return 0
+        fi
+    done
+    return 0
+}
+
+select_disk() {
+    local -a args=()
+    local d desc
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        if [[ "$d" == "$LIVE_DISK" ]]; then continue; fi
+        desc=$(lsblk -dpno SIZE,MODEL,TRAN "$d" 2>/dev/null | tr -s ' ' | sed -e 's/^ *//' -e 's/ *$//')
+        [[ -n "$desc" ]] || desc="неизвестный диск"
+        args+=("$d" "$desc")
+    done < <(lsblk -dpno NAME,TYPE 2>/dev/null | awk '$2=="disk"{print $1}' |
+        grep -vE '^/dev/(zram|loop|sr|ram|fd|md)' || true)
+
+    if [[ "${#args[@]}" -eq 0 ]]; then
+        die "Не найдено ни одного диска для установки."
+    fi
+
+    DISK=$(dialog --stdout --title "$TITLE — выбор диска" --menu \
+        "На какой диск установить Mirage OS?\n\nВНИМАНИЕ: все данные на выбранном диске будут безвозвратно удалены!" \
+        20 86 10 "${args[@]}") || { dialog_msg "Установка отменена."; exit 0; }
+    [[ -n "$DISK" && -b "$DISK" ]] || die "Некорректное устройство: $DISK"
+
+    local confirm
+    confirm=$(dialog --stdout --inputbox \
+        "Последнее предупреждение!\n\nВсе данные на диске ${DISK} будут уничтожены.\nЧтобы продолжить, введите слово: СТЕРЕТЬ" \
+        12 76) || { dialog_msg "Установка отменена."; exit 0; }
+    if [[ "$confirm" != "СТЕРЕТЬ" ]]; then
+        dialog_msg "Слово подтверждения не совпало. Установка отменена."
+        exit 0
+    fi
+}
+
+select_bootloader() {
+    if [[ -d /sys/firmware/efi ]]; then
+        UEFI=1
+        BOOTLOADER=$(dialog --stdout --title "$TITLE — загрузчик" --menu \
+            "Система загружена в режиме UEFI.\nВыберите загрузчик:" 14 78 4 \
+            "systemd-boot" "systemd-boot — простой загрузчик UEFI (рекомендуется)" \
+            "limine" "Limine — универсальный загрузчик (UEFI)") || { dialog_msg "Установка отменена."; exit 0; }
+    else
+        UEFI=0
+        BOOTLOADER="limine"
+        dialog_msg "Система загружена в режиме Legacy BIOS.\n\nБудет установлен загрузчик Limine (BIOS)."
+    fi
+    log "Firmware: UEFI=$UEFI, bootloader=$BOOTLOADER"
+}
+
+detect_hardware() {
+    HW_PKGS=()
+    HW_NOTES=()
+    NVIDIA_MODESET=0
+
+    if grep -qm1 'GenuineIntel' /proc/cpuinfo 2>/dev/null; then
+        HW_PKGS+=(intel-ucode)
+        HW_NOTES+=("CPU: Intel — устанавливается микрокод intel-ucode")
+    elif grep -qm1 'AuthenticAMD' /proc/cpuinfo 2>/dev/null; then
+        HW_PKGS+=(amd-ucode)
+        HW_NOTES+=("CPU: AMD — устанавливается микрокод amd-ucode")
+    else
+        HW_NOTES+=("CPU: производитель не распознан — микрокод не требуется")
+    fi
+
+    local -a gpus=()
+    local line ids ven devid devnum seen_ven=""
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        ids=$(grep -oE '\[[0-9a-fA-F]{4}:[0-9a-fA-F]{4}\]' <<<"$line" | tail -n1 | tr -d '[]' || true)
+        [[ -n "$ids" ]] || continue
+        gpus+=("${ids,,}")
+    done < <(lspci -nn 2>/dev/null | grep -Ei 'VGA compatible controller|3D controller|Display controller' || true)
+
+    if [[ "${#gpus[@]}" -eq 0 ]]; then
+        HW_NOTES+=("GPU: не определена — используется драйвер mesa")
+    fi
+
+    for ids in "${gpus[@]}"; do
+        ven=${ids%%:*}
+        devid=${ids##*:}
+        if [[ " ${seen_ven} " == *" ${ven} "* ]]; then continue; fi
+        seen_ven+=" ${ven}"
+        case "$ven" in
+            10de)
+                devnum=$((16#${devid}))
+                if (( devnum >= 0x1e00 )); then
+                    HW_PKGS+=(nvidia-open nvidia-utils nvidia-settings libva-nvidia-driver nvidia-prime)
+                    NVIDIA_MODESET=1
+                    HW_NOTES+=("GPU: NVIDIA (Turing и новее) — nvidia-open, nvidia-utils, nvidia-prime")
+                else
+                    HW_NOTES+=("GPU: NVIDIA (до Turing) — открытый драйвер nouveau (входит в mesa)")
+                fi
+                ;;
+            1002)
+                HW_PKGS+=(vulkan-radeon xf86-video-amdgpu)
+                HW_NOTES+=("GPU: AMD — mesa, vulkan-radeon, xf86-video-amdgpu")
+                ;;
+            8086)
+                HW_PKGS+=(intel-media-driver vulkan-intel)
+                HW_NOTES+=("GPU: Intel — mesa, intel-media-driver, vulkan-intel")
+                ;;
+            *)
+                HW_NOTES+=("GPU: устройство ${ven} — используется драйвер mesa")
+                ;;
+        esac
+    done
+    log "Detected hardware packages: ${HW_PKGS[*]:-none}"
+}
+
+ask_config() {
+    TZ=$(dialog --stdout --title "$TITLE — часовой пояс" --menu \
+        "Выберите часовой пояс системы:" 24 78 14 --default-item "Asia/Vladivostok" \
+        "Europe/Kaliningrad" "Калининград (UTC+2)" \
+        "Europe/Moscow" "Москва (UTC+3)" \
+        "Europe/Samara" "Самара (UTC+4)" \
+        "Asia/Yekaterinburg" "Екатеринбург (UTC+5)" \
+        "Asia/Omsk" "Омск (UTC+6)" \
+        "Asia/Novosibirsk" "Новосибирск (UTC+7)" \
+        "Asia/Krasnoyarsk" "Красноярск (UTC+7)" \
+        "Asia/Irkutsk" "Иркутск (UTC+8)" \
+        "Asia/Yakutsk" "Якутск (UTC+9)" \
+        "Asia/Vladivostok" "Владивосток (UTC+10)" \
+        "Asia/Magadan" "Магадан (UTC+11)" \
+        "Asia/Kamchatka" "Камчатка (UTC+12)" \
+        "UTC" "UTC") || { dialog_msg "Установка отменена."; exit 0; }
+    [[ -e "/usr/share/zoneinfo/${TZ}" ]] || die "Часовой пояс не найден: ${TZ}"
+
+    while :; do
+        USER_NAME=$(dialog --stdout --title "$TITLE — пользователь" --inputbox \
+            "Имя пользователя (латиницей, без пробелов):" 10 64 "user") || { dialog_msg "Установка отменена."; exit 0; }
+        if [[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; then
+            break
+        fi
+        dialog_msg "Недопустимое имя. Используйте латинские буквы, цифры, _ и -; начинайте с буквы или _."
+    done
+
+    set_password "Пароль для root:"
+    ROOT_PASSWORD="$PASSWORD_RESULT"
+    set_password "Пароль для пользователя ${USER_NAME}:"
+    USER_PASSWORD="$PASSWORD_RESULT"
+}
+
+set_password() {
+    local prompt=$1 p1 p2
+    while :; do
+        p1=$(dialog --stdout --insecure --title "$TITLE" --passwordbox "$prompt" 10 64) ||
+            { dialog_msg "Установка отменена."; exit 0; }
+        if [[ -z "$p1" ]]; then
+            dialog_msg "Пароль не может быть пустым."
+            continue
+        fi
+        p2=$(dialog --stdout --insecure --title "$TITLE" --passwordbox "Повторите пароль." 10 64) ||
+            { dialog_msg "Установка отменена."; exit 0; }
+        if [[ "$p1" == "$p2" ]]; then
+            PASSWORD_RESULT="$p1"
+            return 0
+        fi
+        dialog_msg "Пароли не совпадают. Попробуйте ещё раз."
+    done
+}
+
+confirm_installation() {
+    local summary
+    summary="Диск: ${DISK}\nЗагрузчик: ${BOOTLOADER} ($([[ "$UEFI" == 1 ]] && echo UEFI || echo BIOS))\nПользователь: ${USER_NAME}\nЧасовой пояс: ${TZ}\n\nОбнаруженное оборудование:\n"
+    local n
+    for n in "${HW_NOTES[@]}"; do
+        summary+="  • ${n}\n"
+    done
+    summary+="\nВНИМАНИЕ: все данные на ${DISK} будут уничтожены!\n\nНачать установку?"
+    dialog --title "$TITLE — подтверждение" --yesno "$summary" 24 86 \
+        --yes-label "Установить" --no-label "Отмена" || { dialog_msg "Установка отменена."; exit 0; }
+}
+
+part_path() {
+    local disk=$1 num=$2
+    if [[ "$disk" =~ [0-9]$ ]]; then
+        printf '%sp%s' "$disk" "$num"
+    else
+        printf '%s%s' "$disk" "$num"
+    fi
+}
+
+partition_disk() {
+    log "Partitioning $DISK (UEFI=$UEFI)"
+    dialog --title "$TITLE" --infobox "Разметка диска ${DISK}..." 5 60
+
+    local part
+    while IFS= read -r part; do
+        [[ -n "$part" ]] || continue
+        swapoff "$part" >>"$LOG" 2>&1 || true
+        umount "$part" >>"$LOG" 2>&1 || true
+    done < <(lsblk -lnpo NAME "$DISK" 2>/dev/null | tail -n +2 || true)
+
+    wipefs -a "$DISK" >>"$LOG" 2>&1 || true
+    sgdisk --zap-all "$DISK" >>"$LOG" 2>&1
+    if [[ "$UEFI" == 1 ]]; then
+        sgdisk --clear \
+            --new=1:0:+1G --typecode=1:EF00 --change-name=1:MIRAGEBOOT \
+            --new=2:0:0 --typecode=2:8300 --change-name=2:MIRAGE \
+            "$DISK" >>"$LOG" 2>&1
+        BOOT_PARTNUM=1
+        ROOT_PARTNUM=2
+        BIOS_PARTNUM=""
+    else
+        sgdisk --clear \
+            --new=1:0:+1M --typecode=1:ef02 --change-name=1:BIOSBOOT \
+            --new=2:0:+1G --typecode=2:8300 --change-name=2:MIRAGEBOOT \
+            --new=3:0:0 --typecode=3:8300 --change-name=3:MIRAGE \
+            "$DISK" >>"$LOG" 2>&1
+        BIOS_PARTNUM=1
+        BOOT_PARTNUM=2
+        ROOT_PARTNUM=3
+    fi
+    partprobe "$DISK" >>"$LOG" 2>&1 || true
+    udevadm settle >>"$LOG" 2>&1 || true
+
+    BOOT_PART=$(part_path "$DISK" "$BOOT_PARTNUM")
+    ROOT_PART=$(part_path "$DISK" "$ROOT_PARTNUM")
+    if [[ -n "$BIOS_PARTNUM" ]]; then
+        BIOS_PART=$(part_path "$DISK" "$BIOS_PARTNUM")
+    fi
+
+    local i
+    for i in {1..30}; do
+        [[ -b "$BOOT_PART" && -b "$ROOT_PART" ]] && break
+        sleep 0.5
+    done
+    [[ -b "$BOOT_PART" ]] || die "Не появился раздел ${BOOT_PART}."
+    [[ -b "$ROOT_PART" ]] || die "Не появился раздел ${ROOT_PART}."
+
+    mkfs.vfat -F32 -n MIRAGEBOOT "$BOOT_PART" >>"$LOG" 2>&1
+    mkfs.ext4 -F -L MIRAGE "$ROOT_PART" >>"$LOG" 2>&1
+
+    mount "$ROOT_PART" "$MNT"
+    mkdir -p "$MNT_BOOT"
+    mount "$BOOT_PART" "$MNT_BOOT"
+    log "Mounted $ROOT_PART -> $MNT and $BOOT_PART -> $MNT_BOOT"
+}
+
+build_package_list() {
+    local line
+    local -a list=()
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%%#*}
+        line=$(printf '%s' "$line" | xargs)
+        if [[ -n "$line" ]]; then list+=("$line"); fi
+    done < "$PKG_FILE"
+
+    if [[ "${#HW_PKGS[@]}" -gt 0 ]]; then
+        list+=("${HW_PKGS[@]}")
+    fi
+    if [[ "$UEFI" == 1 ]]; then
+        list+=(efibootmgr)
+    fi
+
+    local -A seen_pkg=()
+    local -a uniq=()
+    local p
+    for p in "${list[@]}"; do
+        if [[ -n "${seen_pkg[$p]:-}" ]]; then continue; fi
+        seen_pkg[$p]=1
+        uniq+=("$p")
+    done
+    PKGS=("${uniq[@]}")
+    log "Target packages: ${PKGS[*]}"
+}
+
+install_system() {
+    ensure_keyring
+    write_live_pacman_conf
+
+    local cmd
+    printf -v cmd '%q ' pacstrap -K -C "$PACMAN_CONF" "$MNT" "${PKGS[@]}"
+    if ! run_box "Установка Mirage OS: базовая система, KDE Plasma, драйверы.\nЭто может занять 5–15 минут..." "$cmd"; then
+        die "pacstrap завершился с ошибкой. Смотрите журнал: ${LOG}"
+    fi
+    [[ -e "$MNT/etc/os-release" ]] || die "Базовая система не установлена (нет ${MNT}/etc/os-release)."
+
+    install -Dm644 /etc/pacman.d/mirrorlist "$MNT/etc/pacman.d/mirrorlist"
+    cat > "$MNT/etc/pacman.conf" <<'EOF'
+[options]
+HoldPkg     = pacman glibc
+Architecture = auto
+ParallelDownloads = 5
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+EOF
+
+    genfstab -U "$MNT" > "$MNT/etc/fstab"
+    [[ -s "$MNT/etc/fstab" ]] || die "Не удалось сгенерировать ${MNT}/etc/fstab."
+    log "Base system installed"
+}
+
+configure_target() {
+    log "Configuring target system"
+
+    ln -sf "/usr/share/zoneinfo/${TZ}" "$MNT/etc/localtime"
+    printf 'LANG=ru_RU.UTF-8\n' > "$MNT/etc/locale.conf"
+    printf 'KEYMAP=us\n' > "$MNT/etc/vconsole.conf"
+    printf 'mirage\n' > "$MNT/etc/hostname"
+    cat > "$MNT/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+::1 localhost
+127.0.1.1 mirage.localdomain mirage
+EOF
+
+    sed -i \
+        -e 's/^#en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' \
+        -e 's/^#ru_RU\.UTF-8 UTF-8/ru_RU.UTF-8 UTF-8/' \
+        "$MNT/etc/locale.gen"
+    grep -q '^en_US\.UTF-8 UTF-8' "$MNT/etc/locale.gen" || echo 'en_US.UTF-8 UTF-8' >> "$MNT/etc/locale.gen"
+    grep -q '^ru_RU\.UTF-8 UTF-8' "$MNT/etc/locale.gen" || echo 'ru_RU.UTF-8 UTF-8' >> "$MNT/etc/locale.gen"
+
+    # Брендинг Mirage OS в установленной системе
+    install -Dm644 "$BRAND_DIR/os-release" "$MNT/usr/lib/os-release"
+    ln -sf ../usr/lib/os-release "$MNT/etc/os-release"
+    printf 'Mirage OS \\n \\l\n\n' > "$MNT/etc/issue"
+    cat > "$MNT/etc/motd" <<'EOF'
+Добро пожаловать в Mirage OS!
+EOF
+    install -Dm644 "$BRAND_DIR/logo.txt" "$MNT/usr/share/mirage-os/logo.txt"
+    install -Dm644 "$BRAND_DIR/fastfetch-config.jsonc" "$MNT/etc/fastfetch/config.jsonc"
+    install -Dm644 "$BRAND_DIR/fastfetch-config.jsonc" "$MNT/etc/skel/.config/fastfetch/config.jsonc"
+    install -Dm644 "$BRAND_DIR/fastfetch-config.jsonc" "$MNT/root/.config/fastfetch/config.jsonc"
+    install -Dm755 /usr/local/bin/neofetch "$MNT/usr/local/bin/neofetch"
+
+    install -d -m 750 "$MNT/etc/sudoers.d"
+    printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$MNT/etc/sudoers.d/10-wheel"
+    chmod 440 "$MNT/etc/sudoers.d/10-wheel"
+
+    if [[ "$NVIDIA_MODESET" == 1 ]]; then
+        install -d -m 755 "$MNT/etc/modprobe.d"
+        printf 'options nvidia_drm modeset=1 fbdev=1\n' > "$MNT/etc/modprobe.d/nvidia.conf"
+    fi
+
+    # Пользователь и пароли
+    arch-chroot "$MNT" getent group wheel >/dev/null 2>&1 ||
+        arch-chroot "$MNT" groupadd -r wheel >>"$LOG" 2>&1 || true
+    if ! arch-chroot "$MNT" useradd -m -G wheel -s /bin/bash "$USER_NAME" >>"$LOG" 2>&1; then
+        die "Не удалось создать пользователя ${USER_NAME}."
+    fi
+    printf 'root:%s\n' "$ROOT_PASSWORD" | arch-chroot "$MNT" chpasswd >>"$LOG" 2>&1 ||
+        die "Не удалось задать пароль root."
+    printf '%s:%s\n' "$USER_NAME" "$USER_PASSWORD" | arch-chroot "$MNT" chpasswd >>"$LOG" 2>&1 ||
+        die "Не удалось задать пароль пользователя."
+    install -Dm644 "$BRAND_DIR/fastfetch-config.jsonc" \
+        "$MNT/home/${USER_NAME}/.config/fastfetch/config.jsonc"
+    arch-chroot "$MNT" chown -R "${USER_NAME}:${USER_NAME}" "/home/${USER_NAME}/.config" >>"$LOG" 2>&1 || true
+
+    cat > "$MNT/root/.mirage-post.sh" <<'EOF'
+#!/bin/bash
+set -Eeuo pipefail
+hwclock --systohc || true
+locale-gen
+visudo -cf /etc/sudoers >/dev/null
+systemctl enable sddm.service
+systemctl enable NetworkManager.service
+systemctl enable bluetooth.service
+systemctl set-default graphical.target
+mkinitcpio -P
+EOF
+    chmod 700 "$MNT/root/.mirage-post.sh"
+
+    if ! run_box "Настройка системы: локаль, службы, initramfs..." "arch-chroot ${MNT} /bin/bash /root/.mirage-post.sh"; then
+        die "Ошибка при настройке установленной системы. Журнал: ${LOG}"
+    fi
+    rm -f "$MNT/root/.mirage-post.sh"
+    log "Target configured"
+}
+
+efiboot_create() {
+    local loader=$1
+    if ! efibootmgr --create --disk "$DISK" --part "$BOOT_PARTNUM" \
+        --label "Mirage OS" --loader "$loader" >>"$LOG" 2>&1; then
+        EFI_NVRAM_WARN=1
+        log "WARN: не удалось создать запись UEFI NVRAM для ${loader}"
+    fi
+}
+
+setup_systemd_boot() {
+    local src="$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
+    [[ -f "$src" ]] || die "Не найден systemd-bootx64.efi в установленной системе."
+    install -Dm644 "$src" "$MNT_BOOT/EFI/systemd/systemd-bootx64.efi"
+    install -Dm644 "$src" "$MNT_BOOT/EFI/BOOT/BOOTX64.EFI"
+    mkdir -p "$MNT_BOOT/loader/entries"
+    cat > "$MNT_BOOT/loader/loader.conf" <<'EOF'
+default mirage-os.conf
+timeout 4
+console-mode max
+editor no
+EOF
+    cat > "$MNT_BOOT/loader/entries/mirage-os.conf" <<EOF
+title   Mirage OS
+linux   /vmlinuz-linux
+initrd  /initramfs-linux.img
+options ${KERNEL_OPTS}
+EOF
+    efiboot_create '\EFI\systemd\systemd-bootx64.efi'
+    log "systemd-boot installed"
+}
+
+setup_limine() {
+    local limine_dir="$MNT/usr/share/limine"
+    [[ -f "$limine_dir/limine-bios.sys" ]] || die "Пакет limine установлен не полностью."
+
+    cat > "$MNT_BOOT/limine.conf" <<EOF
+timeout: 5
+/Mirage OS
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    cmdline: ${KERNEL_OPTS}
+    module_path: boot():/initramfs-linux.img
+EOF
+
+    if [[ "$UEFI" == 1 ]]; then
+        [[ -f "$limine_dir/BOOTX64.EFI" ]] || die "Не найден BOOTX64.EFI Limine."
+        install -Dm644 "$limine_dir/BOOTX64.EFI" "$MNT_BOOT/EFI/limine/BOOTX64.EFI"
+        install -Dm644 "$limine_dir/BOOTX64.EFI" "$MNT_BOOT/EFI/BOOT/BOOTX64.EFI"
+        efiboot_create '\EFI\limine\BOOTX64.EFI'
+    else
+        install -Dm644 "$limine_dir/limine-bios.sys" "$MNT_BOOT/limine/limine-bios.sys"
+        if ! arch-chroot "$MNT" limine bios-install "$DISK" "$BIOS_PARTNUM" >>"$LOG" 2>&1; then
+            die "Не удалось установить Limine (BIOS) на ${DISK}."
+        fi
+    fi
+    log "Limine installed"
+}
+
+configure_boot() {
+    ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART" 2>/dev/null || true)
+    [[ -n "$ROOT_UUID" ]] || die "Не удалось определить UUID корневого раздела."
+    [[ -f "$MNT_BOOT/vmlinuz-linux" ]] || die "Не найден /boot/vmlinuz-linux. Ядро не установлено."
+    [[ -f "$MNT_BOOT/initramfs-linux.img" ]] || die "Не найден /boot/initramfs-linux.img."
+
+    KERNEL_OPTS="root=UUID=${ROOT_UUID} rw quiet loglevel=3"
+    if [[ "$NVIDIA_MODESET" == 1 ]]; then
+        KERNEL_OPTS+=" nvidia_drm.modeset=1"
+    fi
+
+    if [[ "$BOOTLOADER" == "systemd-boot" ]]; then
+        setup_systemd_boot
+    else
+        setup_limine
+    fi
+    sync
+}
+
+finish() {
+    trap - ERR
+    local summary
+    summary="Mirage OS установлена на диск ${DISK}.\n\nЗагрузчик: ${BOOTLOADER} ($([[ "$UEFI" == 1 ]] && echo UEFI || echo BIOS))\nПользователь: ${USER_NAME}\nЧасовой пояс: ${TZ}\n"
+    if [[ "$EFI_NVRAM_WARN" == 1 ]]; then
+        summary+="\nВНИМАНИЕ: не удалось добавить запись в UEFI NVRAM (efibootmgr).\nСистема должна загрузиться через резервный путь EFI/BOOT/BOOTX64.EFI; при необходимости выберите его в меню загрузки прошивки.\n"
+    fi
+    summary+="\nКоманда neofetch выводит логотип Mirage OS (через fastfetch).\n\nИзвлеките установочный носитель перед перезагрузкой."
+
+    umount -R "$MNT" >>"$LOG" 2>&1 || true
+    sync
+
+    dialog --title "$TITLE" --msgbox "$summary" 22 80 || true
+    if dialog --title "$TITLE" --yesno "Перезагрузить компьютер сейчас?" 8 60 \
+        --yes-label "Перезагрузить" --no-label "Остаться"; then
+        reboot
+    fi
+}
+
+main() {
+    if [[ "${EUID}" -ne 0 ]]; then
+        echo "Запускайте установщик через sudo." >&2
+        exit 1
+    fi
+    if ! command -v dialog >/dev/null 2>&1; then
+        echo "Не найден dialog. Установите пакет dialog." >&2
+        exit 1
+    fi
+    : > "$LOG"
+    trap 'on_error $LINENO' ERR
+
+    [[ -f "$PKG_FILE" ]] || die "Не найден список пакетов ${PKG_FILE}."
+    [[ -f "${BRAND_DIR}/logo.txt" ]] || die "Не найдены файлы брендинга Mirage OS."
+
+    detect_live_disk
+    ensure_network
+    sync_time
+    select_mirrors
+    write_live_pacman_conf
+    select_disk
+    select_bootloader
+    detect_hardware
+    ask_config
+    confirm_installation
+
+    partition_disk
+    build_package_list
+    install_system
+    configure_target
+    configure_boot
+    finish
+}
+
+main "$@"

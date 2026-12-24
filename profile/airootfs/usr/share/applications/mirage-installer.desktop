@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Установить Mirage OS
+Name[en]=Install Mirage OS
+Comment=Запустить установщик Mirage OS
+Comment[en]=Launch the Mirage OS installer
+Exec=konsole --hold -e sudo /usr/local/bin/mirage-installer
+Icon=system-software-install
+Terminal=false
+Categories=System;
+StartupNotify=true

@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirage OS — Arch Linux, который начинается с миража</title>
+<meta name="description" content="Mirage OS — Live-ISO на базе Arch Linux с KDE Plasma и установщиком в один клик: сам находит зеркала и драйверы, спрашивает диск и загрузчик.">
+<style>
+  :root {
+    --night: #0b1224;
+    --night-2: #151d36;
+    --dusk: #2a2547;
+    --ink: #111722;
+    --paper: #f4efe5;
+    --paper-2: #ebe3d4;
+    --amber: #f2a65a;
+    --sand: #e3bf9a;
+    --cyan: #6fd6dc;
+    --line: #d2c7b5;
+    --muted: #5d6473;
+    --white: #fffaf1;
+    --radius: 18px;
+    --mono: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+    --sans: "Segoe UI", "Noto Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  img, svg { max-width: 100%; display: block; }
+
+  a { color: inherit; }
+
+  .skip {
+    position: absolute;
+    left: -999px;
+    top: 8px;
+    background: var(--cyan);
+    color: var(--night);
+    padding: 8px 14px;
+    border-radius: 8px;
+    z-index: 100;
+  }
+  .skip:focus { left: 8px; }
+
+  .wrap {
+    width: min(1120px, calc(100% - 40px));
+    margin-inline: auto;
+  }
+
+  /* ---------- Header ---------- */
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(11, 18, 36, 0.88);
+    backdrop-filter: blur(10px);
+    color: var(--white);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .site-header .wrap {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-height: 64px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    font-size: 1.08rem;
+    white-space: nowrap;
+  }
+  .brand-mark { width: 30px; height: 30px; flex: none; }
+  .nav {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .nav a {
+    text-decoration: none;
+    color: #cfd6e6;
+    font-size: 0.92rem;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+  .nav a:hover, .nav a:focus-visible { color: var(--white); background: rgba(255,255,255,0.08); }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(900px 420px at 80% 0%, rgba(242,166,90,0.28), transparent 65%),
+      linear-gradient(180deg, var(--night) 0%, var(--dusk) 58%, #3b2b45 100%);
+    color: var(--white);
+    padding: 74px 0 0;
+  }
+  .hero .wrap {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    gap: 40px;
+    align-items: center;
+    padding-bottom: 56px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    border: 1px solid rgba(111,214,220,0.4);
+    border-radius: 999px;
+    padding: 5px 12px;
+    margin: 0 0 22px;
+  }
+  h1 {
+    font-size: clamp(2.3rem, 5.4vw, 4.1rem);
+    line-height: 1.02;
+    letter-spacing: -0.035em;
+    margin: 0 0 20px;
+    font-weight: 850;
+  }
+  h1 .accent {
+    color: var(--amber);
+    font-style: normal;
+  }
+  .lead {
+    font-size: clamp(1.02rem, 1.6vw, 1.16rem);
+    color: #d9deea;
+    max-width: 54ch;
+    margin: 0 0 30px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 11px 20px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 0.98rem;
+    text-decoration: none;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-primary {
+    background: var(--amber);
+    color: #1b1308;
+    box-shadow: 0 10px 30px rgba(242,166,90,0.28);
+  }
+  .btn-primary:hover { background: #ffb873; }
+  .btn-ghost {
+    color: var(--white);
+    border-color: rgba(255,255,255,0.28);
+  }
+  .btn-ghost:hover { background: rgba(255,255,255,0.1); }
+  .btn:focus-visible, .tab:focus-visible, .copy-btn:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 2px;
+  }
+
+  .hero-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 26px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .hero-facts li {
+    font-size: 0.84rem;
+    color: #cdd5e6;
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px;
+    padding: 5px 11px;
+    background: rgba(11,18,36,0.35);
+  }
+
+  .hero-art {
+    position: relative;
+    min-height: 300px;
+  }
+  .hero-art svg {
+    width: 100%;
+    height: auto;
+    -webkit-mask-image: radial-gradient(ellipse 78% 70% at 52% 45%, #000 58%, transparent 100%);
+    mask-image: radial-gradient(ellipse 78% 70% at 52% 45%, #000 58%, transparent 100%);
+  }
+
+  .dunes-band {
+    position: relative;
+    height: 150px;
+    margin-top: -1px;
+    background: linear-gradient(180deg, #3b2b45, #4a3147 30%, var(--paper) 100%);
+    overflow: hidden;
+  }
+  .dunes-band svg {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: 100%;
+    height: 150px;
+  }
+
+  /* ---------- Sections ---------- */
+  section { padding: 76px 0; }
+  .kicker {
+    font-size: 0.78rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #8a5a2b;
+    font-weight: 700;
+    margin: 0 0 10px;
+  }
+  h2 {
+    font-size: clamp(1.7rem, 3.2vw, 2.5rem);
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    margin: 0 0 14px;
+    font-weight: 850;
+  }
+  .section-intro {
+    color: var(--muted);
+    max-width: 64ch;
+    margin: 0 0 36px;
+    font-size: 1.03rem;
+  }
+
+  /* Steps */
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 38px;
+    border-top: 1px solid var(--line);
+  }
+  .step {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    gap: 12px;
+    padding: 22px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .step-num {
+    font-family: var(--mono);
+    font-size: 0.86rem;
+    color: #9a5a22;
+    padding-top: 3px;
+  }
+  .step h3 {
+    margin: 0 0 5px;
+    font-size: 1.05rem;
+    letter-spacing: -0.01em;
+  }
+  .step p {
+    margin: 0;
+    color: #3d4555;
+    font-size: 0.94rem;
+  }
+
+  /* Bootloader switch */
+  .boot {
+    margin-top: 38px;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 24px;
+    align-items: start;
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 26px;
+  }
+  .boot h3 { margin: 0 0 8px; font-size: 1.2rem; }
+  .boot p { margin: 0 0 16px; color: #3d4555; font-size: 0.95rem; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab {
+    font-family: var(--mono);
+    font-size: 0.86rem;
+    padding: 9px 14px;
+    min-height: 42px;
+    border-radius: 10px;
+    border: 1px solid #bfb29e;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .tab[aria-selected="true"] {
+    background: var(--ink);
+    color: var(--white);
+    border-color: var(--ink);
+  }
+  .boot-panel {
+    background: var(--night);
+    color: #d9e2ee;
+    border-radius: 14px;
+    padding: 18px 20px;
+    font-family: var(--mono);
+    font-size: 0.81rem;
+    line-height: 1.6;
+    overflow-x: auto;
+  }
+  .boot-panel pre { margin: 0; white-space: pre; }
+  .boot-panel .c { color: #8fa3bd; }
+  .boot-panel .k { color: var(--cyan); }
+  .boot-panel .g { color: #b7e39b; }
+  .boot-note {
+    margin: 12px 0 0;
+    font-size: 0.86rem;
+    color: #4a5262;
+  }
+
+  /* Features */
+  .features-section { background: #efe8db; }
+  .features {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+  }
+  .feature {
+    padding: 24px 22px 26px;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: rgba(255,255,255,0.28);
+  }
+  .feature .f-icon {
+    width: 34px;
+    height: 34px;
+    margin-bottom: 14px;
+    color: #93531d;
+  }
+  .feature h3 {
+    margin: 0 0 7px;
+    font-size: 1.02rem;
+    letter-spacing: -0.01em;
+  }
+  .feature p {
+    margin: 0;
+    font-size: 0.92rem;
+    color: #454d5c;
+  }
+
+  /* Terminal */
+  .terminal-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 34px;
+    align-items: center;
+  }
+  .terminal {
+    background: #0b1224;
+    border-radius: var(--radius);
+    border: 1px solid #222c48;
+    overflow: hidden;
+    box-shadow: 0 24px 50px rgba(17,23,34,0.16);
+  }
+  .terminal-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 11px 14px;
+    background: #131c33;
+    border-bottom: 1px solid #222c48;
+    color: #8fa3bd;
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #3d4a68; }
+  .terminal pre {
+    margin: 0;
+    padding: 18px 18px 20px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: #d6e0ee;
+    overflow-x: auto;
+  }
+  .terminal .logo { color: var(--cyan); }
+  .terminal .sand { color: var(--sand); }
+  .terminal .prompt { color: var(--amber); }
+  .terminal .dim { color: #8494ad; }
+  .terminal .key { color: var(--cyan); }
+  .side-notes { margin: 0; padding: 0; list-style: none; display: grid; gap: 16px; }
+  .side-notes li {
+    border-left: 2px solid var(--amber);
+    padding-left: 16px;
+    color: #3d4555;
+    font-size: 0.95rem;
+  }
+  .side-notes strong { color: var(--ink); display: block; margin-bottom: 2px; }
+
+  /* Build & download */
+  .build-section { background: var(--night); color: var(--white); }
+  .build-section .kicker { color: var(--cyan); }
+  .build-section .section-intro { color: #c4cde0; }
+  .build-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 26px;
+  }
+  .code-card {
+    background: #0f1730;
+    border: 1px solid #263252;
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    overflow-x: auto;
+  }
+  .code-card h3 { margin: 0 0 12px; font-size: 1rem; color: #eef2fa; }
+  .code-card pre {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 0.84rem;
+    line-height: 1.65;
+    color: #d5dff0;
+  }
+  .code-card .cmt { color: #8494ad; }
+  .code-card .cmd { color: var(--cyan); }
+  .download-card {
+    background: linear-gradient(160deg, #1a2342, #241f3c);
+    border: 1px solid #384467;
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  .download-card h3 { margin: 0 0 6px; font-size: 1.2rem; }
+  .file-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 14px 0 18px;
+  }
+  .chip {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: #cfd8ea;
+    border: 1px solid #3c4a6e;
+    border-radius: 999px;
+    padding: 4px 10px;
+  }
+  .hash-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin: 0 0 18px;
+  }
+  .hash {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: #cbd5e8;
+    background: #0c1327;
+    border: 1px solid #2a3656;
+    border-radius: 10px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  .copy-btn {
+    font-family: var(--sans);
+    font-size: 0.84rem;
+    font-weight: 700;
+    border-radius: 10px;
+    border: 1px solid #3c4a6e;
+    background: #182140;
+    color: #eef2fa;
+    padding: 0 14px;
+    min-height: 44px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .copy-btn:hover { background: #202b50; }
+  .download-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .download-actions .btn-ghost { border-color: #46557c; }
+  .hint { margin: 14px 0 0; font-size: 0.82rem; color: #9fabc4; }
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  footer {
+    background: #080d1a;
+    color: #93a0b8;
+    padding: 26px 0;
+    font-size: 0.84rem;
+  }
+  footer .wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 24px;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  @media (max-width: 900px) {
+    .hero .wrap { grid-template-columns: 1fr; gap: 26px; }
+    .hero-art { min-height: 0; max-width: 520px; }
+    .steps { grid-template-columns: 1fr; }
+    .boot { grid-template-columns: 1fr; }
+    .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .terminal-grid, .build-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 600px) {
+    .wrap { width: min(100% - 28px, 1120px); }
+    section { padding: 56px 0; }
+    .site-header .wrap { min-height: 58px; gap: 10px; }
+    .nav { gap: 0; }
+    .nav a { padding: 7px 7px; font-size: 0.84rem; }
+    .features { grid-template-columns: 1fr; }
+    .hash-row { flex-direction: column; }
+    .copy-btn { width: 100%; }
+    .terminal pre { font-size: 0.7rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Перейти к содержанию</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Mirage OS — на главную">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <defs>
+          <linearGradient id="bm-sun" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffd08a"/>
+            <stop offset="1" stop-color="#f2a65a"/>
+          </linearGradient>
+        </defs>
+        <circle cx="20" cy="15" r="9" fill="url(#bm-sun)"/>
+        <path d="M2 30 C10 22 16 22 21 27 C25 30 30 30 38 25 L38 36 L2 36 Z" fill="#6fd6dc" opacity="0.85"/>
+        <path d="M2 33 C9 29 15 29 21 32 C27 35 32 33 38 30 L38 36 L2 36 Z" fill="#e3bf9a" opacity="0.9"/>
+      </svg>
+      Mirage OS
+    </a>
+    <nav class="nav" aria-label="Разделы страницы">
+      <a href="#install">Установка</a>
+      <a href="#features">Что внутри</a>
+      <a href="#build">Сборка</a>
+      <a href="#download">Скачать</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap">
+      <div>
+        <p class="eyebrow">Live-ISO · Arch Linux · 2026.12.20</p>
+        <h1>Система, которая появляется <span class="accent">из миража</span></h1>
+        <p class="lead">
+          Загрузитесь с флешки в KDE Plasma, нажмите «Установить Mirage OS» — установщик
+          сам подберёт зеркала Arch, спросит диск и загрузчик, определит драйверы для
+          процессора и видеокарты и установит готовую систему.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="../out/mirage-os-2026.12.20-x86_64.iso" download>
+            Скачать ISO · 1,9 ГБ
+          </a>
+          <a class="btn btn-ghost" href="#install">Как проходит установка</a>
+        </div>
+        <ul class="hero-facts" aria-label="Кратко о системе">
+          <li>KDE Plasma + SDDM</li>
+          <li>BIOS и UEFI</li>
+          <li>systemd-boot или Limine</li>
+          <li>архив Arch от 2026-12-20</li>
+        </ul>
+      </div>
+
+      <div class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 480 360" role="presentation">
+          <defs>
+            <radialGradient id="sun-glow" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#ffd08a" stop-opacity="0.85"/>
+              <stop offset="0.55" stop-color="#f2a65a" stop-opacity="0.32"/>
+              <stop offset="1" stop-color="#f2a65a" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="sun-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#ffe0a8"/>
+              <stop offset="1" stop-color="#f28f4c"/>
+            </linearGradient>
+            <linearGradient id="dune-back" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#5d3d63"/>
+              <stop offset="1" stop-color="#8a4b58"/>
+            </linearGradient>
+            <linearGradient id="dune-mid" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#3a2a4d"/>
+              <stop offset="1" stop-color="#5c3550"/>
+            </linearGradient>
+          </defs>
+          <circle cx="255" cy="130" r="150" fill="url(#sun-glow)"/>
+          <circle cx="255" cy="130" r="66" fill="url(#sun-fill)"/>
+          <g opacity="0.45" stroke="#6fd6dc" stroke-width="2" fill="none" stroke-linecap="round">
+            <path d="M188 100 C220 88 286 88 326 100"/>
+            <path d="M176 82 C216 66 292 66 340 82"/>
+          </g>
+          <path d="M0 262 C80 200 150 214 214 248 C270 278 330 250 480 214 L480 360 L0 360 Z" fill="url(#dune-back)"/>
+          <path d="M0 300 C86 254 168 262 238 292 C320 326 392 300 480 262 L480 360 L0 360 Z" fill="url(#dune-mid)"/>
+          <path d="M0 334 C96 302 190 312 270 334 C350 356 420 340 480 318 L480 360 L0 360 Z" fill="#1b1f38"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="dunes-band" aria-hidden="true">
+      <svg viewBox="0 0 1440 150" preserveAspectRatio="none" role="presentation">
+        <path d="M0 66 C240 6 430 36 690 84 C930 128 1160 84 1440 22 L1440 150 L0 150 Z" fill="#7b4b5c" opacity="0.55"/>
+        <path d="M0 100 C280 54 520 72 760 106 C1000 140 1230 108 1440 70 L1440 150 L0 150 Z" fill="#b97b62" opacity="0.5"/>
+        <path d="M0 128 C320 96 600 112 880 132 C1120 148 1300 132 1440 114 L1440 150 L0 150 Z" fill="#f4efe5"/>
+      </svg>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <p class="kicker">Установка</p>
+      <h2>Шесть шагов от флешки до системы</h2>
+      <p class="section-intro">
+        Всё происходит в одном окне установщика. Никаких ручных команд, разметки и
+        поиска драйверов — только выбор диска, загрузчика и паролей.
+      </p>
+
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">01</div>
+          <div>
+            <h3>Сеть и зеркала</h3>
+            <p>Установщик проверяет подключение, синхронизирует часы и запускает reflector: тот выбирает самые быстрые HTTPS-зеркала Arch Linux.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">02</div>
+          <div>
+            <h3>Выбор диска</h3>
+            <p>Показывает накопители, исключая флешку, с которой загружен Live-ISO. Для продолжения нужно ввести слово «СТЕРЕТЬ».</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">03</div>
+          <div>
+            <h3>Определение оборудования</h3>
+            <p>Микрокод Intel или AMD, драйвер видеокарты: nvidia-open для NVIDIA Turing и новее, AMD (mesa, vulkan-radeon), Intel; старые NVIDIA — nouveau.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">04</div>
+          <div>
+            <h3>Разметка и установка</h3>
+            <p>GPT: FAT32 <code>/boot</code> 1 ГиБ и ext4 root. Далее pacstrap ставит базу, KDE Plasma, Firefox, сеть, звук и утилиты.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">05</div>
+          <div>
+            <h3>Настройка и брендинг</h3>
+            <p>Локаль ru_RU.UTF-8, hostname <code>mirage</code>, пользователь, пароли, службы SDDM / NetworkManager / Bluetooth и initramfs.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">06</div>
+          <div>
+            <h3>Загрузчик и перезагрузка</h3>
+            <p>systemd-boot или Limine в UEFI, Limine в BIOS. Установщик предлагает сразу перезагрузиться в новую систему.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="boot">
+        <div>
+          <h3>Что запишет установщик</h3>
+          <p>Выберите загрузчик, чтобы увидеть его конфигурацию. В UEFI доступны оба, в режиме Legacy BIOS — только Limine.</p>
+          <div class="tabs" role="tablist" aria-label="Выбор загрузчика">
+            <button class="tab" id="tab-sdboot" role="tab" type="button" aria-selected="true" aria-controls="panel-sdboot">systemd-boot</button>
+            <button class="tab" id="tab-limine" role="tab" type="button" aria-selected="false" aria-controls="panel-limine" tabindex="-1">Limine</button>
+          </div>
+          <p class="boot-note" id="boot-note">systemd-boot: только UEFI. Запись UEFI NVRAM создаётся через efibootmgr; резервный путь — EFI/BOOT/BOOTX64.EFI.</p>
+        </div>
+
+        <div class="boot-panel" id="panel-sdboot" role="tabpanel" aria-labelledby="tab-sdboot">
+          <pre><span class="c"># /boot/loader/loader.conf</span>
+default mirage-os.conf
+timeout 4
+console-mode max
+editor no
+
+<span class="c"># /boot/loader/entries/mirage-os.conf</span>
+title   <span class="g">Mirage OS</span>
+linux   /vmlinuz-linux
+initrd  /initramfs-linux.img
+options <span class="k">root=UUID=… rw quiet loglevel=3</span>
+
+<span class="c"># efibootmgr</span>
+efibootmgr --create --disk /dev/nvme0n1 --part 1 \
+  --label <span class="g">"Mirage OS"</span> --loader '\EFI\systemd\systemd-bootx64.efi'</pre>
+        </div>
+
+        <div class="boot-panel" id="panel-limine" role="tabpanel" aria-labelledby="tab-limine" hidden>
+          <pre><span class="c"># /boot/limine.conf (FAT32)</span>
+timeout: 5
+/<span class="g">Mirage OS</span>
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    cmdline: <span class="k">root=UUID=… rw quiet loglevel=3</span>
+    module_path: boot():/initramfs-linux.img
+
+<span class="c"># BIOS: limine bios-install /dev/nvme0n1 1</span>
+<span class="c"># UEFI: BOOTX64.EFI в EFI/limine и EFI/BOOT</span></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="features-section" id="features">
+    <div class="wrap">
+      <p class="kicker">Что внутри</p>
+      <h2>Не просто ISO, а собранная система</h2>
+      <p class="section-intro">
+        Mirage OS основана на официальном профиле archiso v92 и прибита к снимку
+        репозиториев Arch Linux от 20 декабря 2026 года — сборка воспроизводима.
+      </p>
+
+      <div class="features">
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>
+          </svg>
+          <h3>KDE Plasma из коробки</h3>
+          <p>Автологин пользователя live в Live-режиме, SDDM, Konsole, Dolphin, Firefox, Kate, Ark и Spectacle в установленной системе.</p>
+        </article>
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>
+          </svg>
+          <h3>Зеркала reflector</h3>
+          <p>Свежие HTTPS-зеркала подбираются по скорости; актуальный mirrorlist попадает и в Live, и в установленную систему.</p>
+        </article>
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M5 8h14v8H5z"/><path d="M8 12h2m4 0h2M9 4v4m6 0V4m-6 16v-4m6 0v4"/>
+          </svg>
+          <h3>Драйверы по железу</h3>
+          <p>Микрокод CPU, видеодрайверы NVIDIA / AMD / Intel и фирменные прошивки подбираются автоматически при установке.</p>
+        </article>
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M4 6l7-3 7 3v6c0 4-3 6-7 8-4-2-7-4-7-8z"/><path d="M9 12l2 2 4-4"/>
+          </svg>
+          <h3>Два загрузчика</h3>
+          <p>systemd-boot для UEFI и Limine для UEFI или BIOS. Для Limine выделяется отдельный FAT32 <code>/boot</code> — он читает только FAT.</p>
+        </article>
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M4 17l8-13 8 13H4z"/><path d="M7 17c2-2 4-2 6 0 2-2 3-2 4-1"/>
+          </svg>
+          <h3>Свой характер</h3>
+          <p><code>/etc/os-release</code>, hostname <code>mirage</code>, MOTD, меню загрузки и ASCII-логотип в <code>neofetch</code> (обёртка над fastfetch).</p>
+        </article>
+        <article class="feature">
+          <svg class="f-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M12 3l8 4v6c0 5-4 7-8 8-4-1-8-3-8-8V7z"/><circle cx="12" cy="11" r="2.5"/>
+          </svg>
+          <h3>Воспроизводимая сборка</h3>
+          <p>Пин-снимок архивов и <code>SOURCE_DATE_EPOCH</code>, один скрипт <code>build.sh</code>, sha256-сумма рядом с готовым ISO.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <p class="kicker">В терминале</p>
+      <h2>Mirage OS узнаёт себя</h2>
+      <div class="terminal-grid">
+        <div class="terminal" aria-label="Пример вывода neofetch">
+          <div class="terminal-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> konsole — neofetch</div>
+          <pre><span class="logo"> __  __ ___ ____      ___  ____
+|  \/  |_ _|  _ \    / _ \/ ___|
+| |\/| || || |_) |  | | | \___ \
+| |  | || ||  _ <   | |_| |___) |
+|_|  |_|___|_| \_\   \___/|____|
+<span class="sand">      ~~~   mirage os   ~~~</span></span>
+
+<span class="prompt">user@mirage</span> <span class="dim">~</span> <span class="prompt">❯</span> <span class="cmd">neofetch</span>
+<span class="key">OS</span>        Mirage OS
+<span class="key">Kernel</span>    Linux 6.x x86_64
+<span class="key">DE</span>        KDE Plasma
+<span class="key">Shell</span>     bash
+<span class="key">CPU</span>       … (микрокод подобран)
+<span class="key">GPU</span>       … (драйвер подобран)
+
+<span class="prompt">user@mirage</span> <span class="dim">~</span> <span class="prompt">❯</span> <span class="dim">_</span></pre>
+        </div>
+        <ul class="side-notes">
+          <li><strong>Команда осталась привычной</strong>Пакета neofetch в репозиториях Arch больше нет, поэтому /usr/local/bin/neofetch вызывает fastfetch с конфигом Mirage OS. Логотип — /usr/share/mirage-os/logo.txt.</li>
+          <li><strong>Одинаково в Live и после установки</strong>Конфиг fastfetch и логотип попадают в /etc/fastfetch и домашние каталоги пользователя.</li>
+          <li><strong>Брендинг — часть установки</strong>os-release, MOTD, hostname и меню загрузки меняются вместе с системой, а не остаются на этапе ISO.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="build-section" id="build">
+    <div class="wrap">
+      <p class="kicker">Сборка</p>
+      <h2>Собрать ISO самому</h2>
+      <p class="section-intro">
+        Нужен Arch Linux (или производная), пакет archiso и root-права. Скрипт сам
+        очистит work/, соберёт образ и посчитает контрольную сумму.
+      </p>
+
+      <div class="build-grid">
+        <div class="code-card">
+          <h3>Команды</h3>
+          <pre><span class="cmt"># установить инструмент сборки</span>
+<span class="cmd">sudo pacman -S archiso</span>
+
+<span class="cmt"># собрать Mirage OS</span>
+<span class="cmd">cd /home/bgd/custom-arch-iso</span>
+<span class="cmd">sudo ./build.sh</span>
+
+<span class="cmt"># проверить результат</span>
+<span class="cmd">cd out</span>
+<span class="cmd">sha256sum -c SHA256SUMS</span></pre>
+        </div>
+        <div class="code-card">
+          <h3>Что получится</h3>
+          <pre>out/
+├── mirage-os-2026.12.20-x86_64.iso
+└── SHA256SUMS
+
+<span class="cmt"># параметры релиза (config.env)</span>
+ISO_NAME=<span class="cmd">mirage-os</span>
+INSTALL_DIR=<span class="cmd">mirage</span>
+ISO_LABEL=<span class="cmd">MIRAGE_2026</span>
+SOURCE_DATE_EPOCH=<span class="cmd">1797724800</span></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <p class="kicker">Скачать</p>
+      <h2>Готовый образ</h2>
+      <p class="section-intro">
+        Файл лежит рядом с проектом в каталоге <code>out/</code>. Запишите его на флешку
+        (например, <code>sudo dd if=… of=/dev/sdX bs=4M status=progress oflag=sync</code>)
+        и загрузитесь в UEFI или BIOS.
+      </p>
+
+      <div class="download-card">
+        <h3>mirage-os-2026.12.20-x86_64.iso</h3>
+        <div class="file-meta">
+          <span class="chip">1,9 ГБ</span>
+          <span class="chip">x86_64</span>
+          <span class="chip">BIOS + UEFI</span>
+          <span class="chip">archiso v92</span>
+        </div>
+        <div class="hash-row">
+          <code class="hash" id="sha-text">121466be031aa702d9a16d57f1fb29b01a1eab3fc61eec46b39be930549e19c3</code>
+          <button class="copy-btn" type="button" id="copy-sha">Скопировать SHA-256</button>
+        </div>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="../out/mirage-os-2026.12.20-x86_64.iso" download>Скачать ISO</a>
+          <a class="btn btn-ghost" href="../out/SHA256SUMS" download>Скачать SHA256SUMS</a>
+        </div>
+        <p class="hint" id="copy-status" role="status" aria-live="polite">
+          Ссылки указывают на файлы в ../out/ относительно папки docs. Если открыть сайт отдельно, файлы нужно положить рядом.
+        </p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Mirage OS · Arch Linux · archiso v92 · релиз 2026.12.20</span>
+    <span>Логотип и неофетч — свои. neofetch → fastfetch.</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = {
+    "tab-sdboot": document.getElementById("panel-sdboot"),
+    "tab-limine": document.getElementById("panel-limine")
+  };
+  var note = document.getElementById("boot-note");
+  var notes = {
+    "tab-sdboot": "systemd-boot: только UEFI. Запись UEFI NVRAM создаётся через efibootmgr; резервный путь — EFI/BOOT/BOOTX64.EFI.",
+    "tab-limine": "Limine: UEFI и Legacy BIOS. В BIOS установщик запускает limine bios-install и кладёт limine-bios.sys в /boot/limine; конфиг — /boot/limine.conf на FAT32."
+  };
+
+  function selectTab(id) {
+    tabs.forEach(function (tab) {
+      var active = tab.id === id;
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      tab.tabIndex = active ? 0 : -1;
+      var panel = panels[tab.id];
+      if (panel) { panel.hidden = !active; }
+    });
+    if (note && notes[id]) { note.textContent = notes[id]; }
+  }
+
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener("click", function () {
+      selectTab(tab.id);
+    });
+    tab.addEventListener("keydown", function (event) {
+      var next = null;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        next = tabs[(index + 1) % tabs.length];
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        next = tabs[(index - 1 + tabs.length) % tabs.length];
+      } else if (event.key === "Home") {
+        next = tabs[0];
+      } else if (event.key === "End") {
+        next = tabs[tabs.length - 1];
+      }
+      if (next) {
+        event.preventDefault();
+        selectTab(next.id);
+        next.focus();
+      }
+    });
+  });
+
+  var copyBtn = document.getElementById("copy-sha");
+  var shaText = document.getElementById("sha-text");
+  var status = document.getElementById("copy-status");
+
+  function setStatus(text) {
+    if (status) { status.textContent = text; }
+  }
+
+  function fallbackCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  if (copyBtn && shaText) {
+    copyBtn.addEventListener("click", function () {
+      var text = shaText.textContent.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          setStatus("SHA-256 скопирован в буфер обмена.");
+        }, function () {
+          setStatus(fallbackCopy(text) ? "SHA-256 скопирован в буфер обмена." : "Не удалось скопировать — выделите сумму вручную.");
+        });
+      } else {
+        setStatus(fallbackCopy(text) ? "SHA-256 скопирован в буфер обмена." : "Не удалось скопировать — выделите сумму вручную.");
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

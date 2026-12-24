@@ -1,0 +1,5 @@
+##
+## Пин-снимок официальных репозиториев для Live-сборки.
+## Установщик заменяет этот файл результатами reflector перед pacstrap.
+##
+Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch

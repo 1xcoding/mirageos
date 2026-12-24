@@ -1,0 +1,77 @@
+# Пакеты, которые установщик ставит в целевую систему.
+# Драйверы CPU/GPU и микрокод добавляются автоматически по результатам определения оборудования.
+base
+base-devel
+linux
+linux-firmware
+archlinux-keyring
+efibootmgr
+
+# X11/Wayland и KDE Plasma
+xorg-server
+xorg-xwayland
+xorg-xinit
+xorg-xrandr
+xorg-xrdb
+xorg-xset
+mesa
+plasma-desktop
+plasma-workspace
+plasma-nm
+plasma-pa
+plasma-integration
+breeze
+breeze-gtk
+sddm
+sddm-kcm
+xdg-desktop-portal-kde
+konsole
+dolphin
+firefox
+kate
+ark
+spectacle
+polkit-kde-agent
+xdg-user-dirs
+
+# Сеть, Bluetooth, звук
+networkmanager
+network-manager-applet
+iwd
+wpa_supplicant
+bluez
+bluez-utils
+pipewire
+pipewire-pulse
+wireplumber
+alsa-utils
+sof-firmware
+
+# Утилиты
+sudo
+rsync
+pv
+less
+nano
+vim
+git
+curl
+wget
+openssh
+man-db
+bash-completion
+nvme-cli
+smartmontools
+udisks2
+exfatprogs
+ntfs-3g
+pciutils
+usbutils
+reflector
+fastfetch
+limine
+
+# Шрифты
+noto-fonts
+noto-fonts-emoji
+ttf-dejavu

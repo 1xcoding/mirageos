@@ -1,0 +1,4 @@
+#!/bin/sh
+# Mirage OS: neofetch-compatible wrapper around fastfetch with the Mirage OS logo.
+# (neofetch is no longer shipped in the Arch repositories; fastfetch is the maintained replacement.)
+exec fastfetch --config /etc/fastfetch/config.jsonc "$@"
