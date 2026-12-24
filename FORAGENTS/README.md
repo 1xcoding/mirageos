@@ -133,10 +133,16 @@ curl -fsS "https://archlinux.org/packages/search/json/?name=$pkg" \
 ### Изменить установщик
 Основной файл: `profile/airootfs/usr/local/bin/mirage-installer`.
 Функции вызываются из `main()` по порядку:
-`detect_live_disk → ensure_network → sync_time → select_mirrors →
+`detect_live_disk → ensure_dns → ensure_network → sync_time → select_mirrors →
 write_live_pacman_conf → select_disk → select_bootloader → detect_hardware →
 ask_config → confirm_installation → partition_disk → build_package_list →
 install_system → configure_target → configure_boot → finish`.
+Выбор зеркал (`select_mirrors`): получает кандидатов через `reflector`, при
+неудаче — официальный `https://archlinux.org/mirrorlist/all/https/`, затем
+параллельно проверяет каждое зеркало запросом `core/os/x86_64/core.db` (curl -4)
+и оставляет только ответившие (топ-10 по скорости). DNS в Live обеспечивает
+`systemd-resolved` (включён в профиле), плюс `ensure_dns` в установщике.
+Подтверждение стирания диска — словом `ERASE` (принимается и `СТЕРЕТЬ`).
 Прогресс длительных шагов (`reflector`, `pacstrap`, chroot-настройка) идёт
 через `run_box` (`dialog --prgbox`), журнал — `/var/log/mirage-install.log`
 в Live-системе.

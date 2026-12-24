@@ -82,9 +82,24 @@ EOF
 }
 
 network_ok() {
-    ping -c1 -W3 -q archlinux.org >/dev/null 2>&1 ||
-        curl -fsS --max-time 8 -o /dev/null https://archlinux.org/ 2>/dev/null ||
-        curl -fsS --max-time 8 -o /dev/null https://archlinux.org/mirrorlist/all/https/ 2>/dev/null
+    ping -4 -c1 -W3 -q archlinux.org >/dev/null 2>&1 ||
+        curl -4 -fsS --max-time 8 -o /dev/null https://archlinux.org/ 2>/dev/null ||
+        curl -4 -fsS --max-time 8 -o /dev/null https://archlinux.org/mirrorlist/all/https/ 2>/dev/null
+}
+
+ensure_dns() {
+    log "Checking DNS resolution"
+    if ! getent hosts archlinux.org >/dev/null 2>&1; then
+        systemctl start systemd-resolved.service >>"$LOG" 2>&1 || true
+        sleep 1
+    fi
+    if ! getent hosts archlinux.org >/dev/null 2>&1; then
+        log "WARN: DNS still broken; replacing resolv.conf with public resolvers"
+        rm -f /etc/resolv.conf
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+        systemctl restart NetworkManager.service >>"$LOG" 2>&1 || true
+        sleep 1
+    fi
 }
 
 ensure_network() {
@@ -113,18 +128,81 @@ sync_time() {
 }
 
 select_mirrors() {
-    log "Selecting Arch Linux mirrors with reflector"
-    local cmd="reflector --latest 25 --protocol https --sort rate --save /etc/pacman.d/mirrorlist --verbose"
-    if ! run_box "Поиск самых быстрых зеркал Arch Linux (reflector)..." "$cmd"; then
-        log "reflector failed; falling back to archlinux.org mirrorlist"
-        if ! curl -fsSL --max-time 30 https://archlinux.org/mirrorlist/all/https/ 2>>"$LOG" |
-            sed -E 's/^#(Server = https:)/\1/' > /etc/pacman.d/mirrorlist; then
-            die "Не удалось получить список зеркал Arch Linux."
-        fi
+    log "Selecting and probing Arch Linux mirrors"
+    local probe_script="/tmp/mirage-select-mirrors.sh"
+    local final_list="/etc/pacman.d/mirrorlist"
+
+    cat > "$probe_script" <<'SCRIPT'
+#!/bin/bash
+set -uo pipefail
+candidate_file="/tmp/mirage-mirrors.candidates"
+results_file="/tmp/mirage-mirrors.results"
+final_list="/etc/pacman.d/mirrorlist"
+log_file="/var/log/mirage-install.log"
+: > "$candidate_file"
+
+echo "Получение списка зеркал Arch Linux..."
+if command -v reflector >/dev/null 2>&1; then
+    reflector --latest 40 --protocol https > "$candidate_file" 2>>"$log_file" || true
+fi
+if ! grep -q '^Server = https://' "$candidate_file" 2>/dev/null; then
+    echo "reflector не дал списка, загружаю официальный mirrorlist..."
+    curl -4 -fsSL --connect-timeout 10 --max-time 30 --retry 2 \
+        https://archlinux.org/mirrorlist/all/https/ 2>>"$log_file" |
+        sed -E 's/^#(Server = https:)/\1/' | grep '^Server = https://' > "$candidate_file" || true
+fi
+
+if ! grep -q '^Server = https://' "$candidate_file" 2>/dev/null; then
+    echo "ОШИБКА: не удалось получить список зеркал (проверьте сеть и DNS)."
+    exit 1
+fi
+
+awk '/^Server = https:\/\// {orig=$3; p=orig; sub(/\$repo\/os\/\$arch/, "core/os/x86_64/core.db", p); print p, orig}' \
+    "$candidate_file" | sort -u > /tmp/mirage-mirrors.urls
+
+echo "Проверяю доступность зеркал (это может занять до минуты)..."
+: > "$results_file"
+xargs -P 12 -n 2 bash -c '
+    p="$1"; o="$2"
+    out=$(curl -4 -sS -o /dev/null --connect-timeout 4 --max-time 10 --range 0-1023 \
+        -w "%{http_code} %{time_total}" "$p" 2>/dev/null) || exit 0
+    code="${out%% *}"; t="${out##* }"
+    if [[ "$code" == "200" || "$code" == "206" ]]; then
+        printf "%s %s\n" "$t" "$o"
     fi
-    grep -q '^Server = https://' /etc/pacman.d/mirrorlist ||
-        die "Список зеркал пуст. Проверьте подключение к сети."
-    log "Selected mirrors: $(grep -c '^Server' /etc/pacman.d/mirrorlist)"
+' _ < /tmp/mirage-mirrors.urls > "$results_file" || true
+
+sort -n -k1,1 "$results_file" -o "$results_file"
+echo "Ответило зеркал: $(wc -l < "$results_file") из $(wc -l < /tmp/mirage-mirrors.urls)."
+
+if [[ ! -s "$results_file" ]]; then
+    echo "ОШИБКА: ни одно зеркало не ответило."
+    exit 2
+fi
+
+{
+    echo "## Mirage OS: проверенные зеркала Arch Linux (самые быстрые сверху)"
+    echo "## Сгенерировано: $(date -u '+%Y-%m-%d %H:%M UTC')"
+    count=0
+    while read -r t orig; do
+        [[ -n "$orig" ]] || continue
+        printf 'Server = %s\n' "$orig"
+        count=$((count + 1))
+        if [[ $count -ge 10 ]]; then break; fi
+    done < "$results_file"
+} > "$final_list"
+
+echo "Записано зеркал в mirrorlist: $(grep -c '^Server = ' "$final_list")."
+SCRIPT
+    chmod 755 "$probe_script"
+
+    if ! run_box "Поиск и проверка доступных зеркал Arch Linux..." "/bin/bash ${probe_script}"; then
+        die "Не удалось подобрать ни одного доступного зеркала Arch Linux. Проверьте подключение к интернету и DNS (журнал: ${LOG})."
+    fi
+
+    grep -q '^Server = https://' "$final_list" || die "Список зеркал пуст."
+    log "Selected mirrors: $(grep -c '^Server' "$final_list"); top: $(grep '^Server' "$final_list" | head -n1)"
+    rm -f "$probe_script" /tmp/mirage-mirrors.candidates /tmp/mirage-mirrors.results /tmp/mirage-mirrors.urls
 }
 
 write_live_pacman_conf() {
@@ -193,9 +271,10 @@ select_disk() {
 
     local confirm
     confirm=$(dialog --stdout --inputbox \
-        "Последнее предупреждение!\n\nВсе данные на диске ${DISK} будут уничтожены.\nЧтобы продолжить, введите слово: СТЕРЕТЬ" \
+        "Последнее предупреждение!\n\nВсе данные на диске ${DISK} будут уничтожены.\nЧтобы продолжить, введите слово: ERASE (латиницей)" \
         12 76) || { dialog_msg "Установка отменена."; exit 0; }
-    if [[ "$confirm" != "СТЕРЕТЬ" ]]; then
+    confirm=$(printf '%s' "$confirm" | tr -d '[:space:]')
+    if [[ "${confirm^^}" != "ERASE" && "$confirm" != "СТЕРЕТЬ" ]]; then
         dialog_msg "Слово подтверждения не совпало. Установка отменена."
         exit 0
     fi
@@ -655,6 +734,7 @@ main() {
     [[ -f "${BRAND_DIR}/logo.txt" ]] || die "Не найдены файлы брендинга Mirage OS."
 
     detect_live_disk
+    ensure_dns
     ensure_network
     sync_time
     select_mirrors
