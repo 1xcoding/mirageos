@@ -104,9 +104,9 @@ ensure_dns() {
 
 ensure_network() {
     while ! network_ok; do
-        if ! dialog --title "$TITLE — сеть" --yesno \
+        if ! dialog --title "$TITLE — сеть" --yes-label "Повторить" --no-label "Выход" --yesno \
             "Нет подключения к интернету.\n\nПодключитесь к сети (значок сети в трее KDE или команда nmtui), затем нажмите «Повторить»." \
-            12 76 --yes-label "Повторить" --no-label "Выход"; then
+            12 76; then
             log "Aborted: no network"
             exit 0
         fi
@@ -356,8 +356,8 @@ detect_hardware() {
 }
 
 ask_config() {
-    TZ=$(dialog --stdout --title "$TITLE — часовой пояс" --menu \
-        "Выберите часовой пояс системы:" 24 78 14 --default-item "Asia/Vladivostok" \
+    TZ=$(dialog --stdout --title "$TITLE — часовой пояс" --default-item "Asia/Vladivostok" --menu \
+        "Выберите часовой пояс системы:" 24 78 14 \
         "Europe/Kaliningrad" "Калининград (UTC+2)" \
         "Europe/Moscow" "Москва (UTC+3)" \
         "Europe/Samara" "Самара (UTC+4)" \
@@ -415,8 +415,8 @@ confirm_installation() {
         summary+="  • ${n}\n"
     done
     summary+="\nВНИМАНИЕ: все данные на ${DISK} будут уничтожены!\n\nНачать установку?"
-    dialog --title "$TITLE — подтверждение" --yesno "$summary" 24 86 \
-        --yes-label "Установить" --no-label "Отмена" || { dialog_msg "Установка отменена."; exit 0; }
+    dialog --title "$TITLE — подтверждение" --yes-label "Установить" --no-label "Отмена" --yesno "$summary" 24 86 ||
+        { dialog_msg "Установка отменена."; exit 0; }
 }
 
 part_path() {
@@ -712,8 +712,7 @@ finish() {
     sync
 
     dialog --title "$TITLE" --msgbox "$summary" 22 80 || true
-    if dialog --title "$TITLE" --yesno "Перезагрузить компьютер сейчас?" 8 60 \
-        --yes-label "Перезагрузить" --no-label "Остаться"; then
+    if dialog --title "$TITLE" --yes-label "Перезагрузить" --no-label "Остаться" --yesno "Перезагрузить компьютер сейчас?" 8 60; then
         reboot
     fi
 }

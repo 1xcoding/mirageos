@@ -105,6 +105,10 @@ curl -fsS "https://archlinux.org/packages/search/json/?name=$pkg" \
   (`/etc/sudoers.d/10-wheel`). В установленной системе установщик перезаписывает
   sudoers обычным правилом `%wheel ALL=(ALL:ALL) ALL`.
 - Пароли в установщике передаются через stdin (`chpasswd`), не через аргументы.
+- Опции `dialog` (`--default-item`, `--yes-label`, `--no-label`, `--insecure` и т.п.)
+  должны идти **до** виджета (`--menu`/`--yesno`/`--passwordbox`), а не после его
+  аргументов: dialog 1.3 в Live иначе падает с кодом 255 («Expected at least 5
+  tokens for --menu, have 4»), и установщик показывает «Установка отменена.».
 - Не запускайте сборку от обычного пользователя: `build.sh` требует root.
   Запуск `mkarchiso` от root ожидаем для этого сценария (скрипт сам проверяет EUID).
 - `out/` и `work/` принадлежат root; для удаления/очистки может понадобиться sudo.
